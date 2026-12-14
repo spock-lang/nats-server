@@ -225,6 +225,7 @@ func (hw *HashWheel) Decode(b []byte) (uint64, error) {
 	}
 	hw.wheel = make([]*slot, wheelSize)
 	hw.lowest = math.MaxInt64
+	hw.count = 0
 	count := binary.LittleEndian.Uint64(b[1:])
 	stamp := binary.LittleEndian.Uint64(b[9:])
 	b = b[headerLen:]
