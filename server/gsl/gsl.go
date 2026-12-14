@@ -281,20 +281,28 @@ func (s *GenericSublist[T]) hasInterest(subject string, doLock bool, np *int) bo
 }
 
 func matchLevelForAny[T comparable](l *level[T], toks []string, np *int) bool {
+	// When counting, keep going after a match so every matching
+	// subscription is counted, not just those on the first match found.
+	counting := np != nil
+	var matched bool
 	var pwc, n *node[T]
 	for i, t := range toks {
 		if l == nil {
-			return false
+			return matched
 		}
 		if l.fwc != nil {
-			if np != nil {
-				*np += len(l.fwc.subs)
+			if !counting {
+				return true
 			}
-			return true
+			*np += len(l.fwc.subs)
+			matched = true
 		}
 		if pwc = l.pwc; pwc != nil {
 			if match := matchLevelForAny(pwc.next, toks[i+1:], np); match {
-				return true
+				if !counting {
+					return true
+				}
+				matched = true
 			}
 		}
 		n = l.nodes[t]
@@ -305,20 +313,25 @@ func matchLevelForAny[T comparable](l *level[T], toks []string, np *int) bool {
 		}
 	}
 	if n != nil {
-		if np != nil {
+		if counting {
 			*np += len(n.subs)
 		}
 		if len(n.subs) > 0 {
-			return true
+			if !counting {
+				return true
+			}
+			matched = true
 		}
 	}
 	if pwc != nil {
-		if np != nil {
+		if counting {
 			*np += len(pwc.subs)
 		}
-		return len(pwc.subs) > 0
+		if len(pwc.subs) > 0 {
+			return true
+		}
 	}
-	return false
+	return matched
 }
 
 // callbacksForResults will make the necessary callbacks for each
