@@ -31,9 +31,10 @@ import (
 //
 // Encoding will convert to a space optimized encoding using bitmasks.
 type SequenceSet struct {
-	root  *node // root node
-	size  int   // number of items
-	nodes int   // number of nodes
+	root       *node  // root node
+	size       int    // number of items
+	nodes      int    // number of nodes
+	baseOffset uint64 // optional modulo-numEntries base offset from SetInitialMin
 	// Having this here vs on the stack in Insert/Delete
 	// makes a difference in memory usage.
 	changed bool
@@ -42,6 +43,16 @@ type SequenceSet struct {
 // Insert will insert the sequence into the set.
 // The tree will be balanced inline.
 func (ss *SequenceSet) Insert(seq uint64) {
+	// If a caller inserts below the unaligned baseOffset set by SetInitialMin,
+	// re-align the tree to baseOffset 0 so node ranges never overlap.
+	if ss.baseOffset != 0 && seq < ss.baseOffset {
+		var aligned SequenceSet
+		ss.Range(func(existing uint64) bool {
+			aligned.Insert(existing)
+			return true
+		})
+		*ss = aligned
+	}
 	// If a node covering seq already exists, setting a bit can not change the
 	// tree shape, so skip the recursive descent and rebalance checks.
 	for n := ss.root; n != nil; {
@@ -58,7 +69,7 @@ func (ss *SequenceSet) Insert(seq uint64) {
 			return
 		}
 	}
-	if ss.root = ss.root.insert(seq, &ss.changed, &ss.nodes); ss.changed {
+	if ss.root = ss.root.insert(seq, ss.baseOffset, &ss.changed, &ss.nodes); ss.changed {
 		ss.changed = false
 		ss.size++
 	}
@@ -155,7 +166,7 @@ func (ss *SequenceSet) SetInitialMin(min uint64) error {
 	if !ss.IsEmpty() {
 		return ErrSetNotEmpty
 	}
-	ss.root, ss.nodes = &node{base: min, h: 1}, 1
+	ss.baseOffset = min % numEntries
 	return nil
 }
 
@@ -193,6 +204,7 @@ func (ss *SequenceSet) Empty() {
 	ss.root = nil
 	ss.size = 0
 	ss.nodes = 0
+	ss.baseOffset = 0
 }
 
 // IsEmpty is a fast check of the set being empty.
@@ -266,7 +278,7 @@ func (ss *SequenceSet) Clone() *SequenceSet {
 	if ss == nil {
 		return nil
 	}
-	css := &SequenceSet{nodes: ss.nodes, size: ss.size}
+	css := &SequenceSet{nodes: ss.nodes, size: ss.size, baseOffset: ss.baseOffset}
 	clone(ss.root, &css.root)
 
 	return css
@@ -421,6 +433,9 @@ func decodev2(buf []byte) (*SequenceSet, int, error) {
 		index += 2
 		ss.insertNode(n)
 	}
+	if ss.root != nil {
+		ss.baseOffset = ss.root.base % numEntries
+	}
 
 	return &ss, index, nil
 }
@@ -523,9 +538,9 @@ func (n *node) set(seq uint64, inserted *bool) {
 	}
 }
 
-func (n *node) insert(seq uint64, inserted *bool, nodes *int) *node {
+func (n *node) insert(seq uint64, baseOffset uint64, inserted *bool, nodes *int) *node {
 	if n == nil {
-		base := (seq / numEntries) * numEntries
+		base := ((seq - baseOffset) / numEntries) * numEntries + baseOffset
 		n := &node{base: base, h: 1}
 		n.set(seq, inserted)
 		*nodes++
@@ -533,9 +548,9 @@ func (n *node) insert(seq uint64, inserted *bool, nodes *int) *node {
 	}
 
 	if seq < n.base {
-		n.l = n.l.insert(seq, inserted, nodes)
+		n.l = n.l.insert(seq, baseOffset, inserted, nodes)
 	} else if seq >= n.base+numEntries {
-		n.r = n.r.insert(seq, inserted, nodes)
+		n.r = n.r.insert(seq, baseOffset, inserted, nodes)
 	} else {
 		n.set(seq, inserted)
 	}
